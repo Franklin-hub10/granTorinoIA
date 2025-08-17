@@ -1,0 +1,38 @@
+<!-- Botón flotante (abre/cierra) -->
+<button class="gt-fab" (click)="toggle()" aria-label="Abrir chat">
+  <span class="dot"></span><span class="label">Chat</span>
+</button>
+
+<!-- Fondo -->
+<div class="gt-overlay" *ngIf="opened()" (click)="toggle()" aria-hidden="true"></div>
+
+<!-- Panel -->
+<div class="gt-panel" *ngIf="opened()" [class.is-expanded]="expanded()" role="dialog" aria-label="Asistente Grand Torino">
+  <header class="gt-panel__header">
+    <div class="brand">
+      <div class="logo">🍝</div>
+      <div class="titles">
+        <h2>Grand Torino</h2>
+        <p>Asistente virtual</p>
+      </div>
+    </div>
+
+    <!-- Toggle proveedor (OpenAI / GCP) -->
+    <div class="provider-toggle">
+      <button class="pill" [class.active]="provider === 'openai'" (click)="setProvider('openai')">OpenAI</button>
+      <button class="pill" [class.active]="provider === 'gcp'" (click)="setProvider('gcp')">GCP</button>
+    </div>
+
+    <div class="actions">
+      <button class="ghost"
+              (click)="toggleExpand()"
+              [attr.aria-label]="expanded() ? 'Restaurar' : 'Expandir'">⤢</button>
+      <button class="close" (click)="toggle()" aria-label="Cerrar">×</button>
+    </div>
+  </header>
+
+  <div class="gt-panel__body">
+    <!-- Pasamos el provider al chatbot -->
+    <app-chatbot [provider]="provider"></app-chatbot>
+  </div>
+</div>

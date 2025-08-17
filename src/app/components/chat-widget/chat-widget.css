@@ -1,0 +1,99 @@
+:host { all: initial; }
+
+/* FAB mejor visible (como dejaste antes) */
+.gt-fab{
+  all:unset; position:fixed; right:32px; bottom:140px; z-index:1000;
+  display:inline-flex; align-items:center; gap:12px; padding:18px 22px;
+  background:var(--dark-color,#1a1a1a); color:#fff; border-radius:999px;
+  box-shadow:0 10px 26px rgba(0,0,0,.2); cursor:pointer; user-select:none;
+  border:2px solid var(--secondary-color,#e1b12c); font-size:1.1rem;
+}
+.gt-fab .dot{width:16px;height:16px;border-radius:999px;background:var(--secondary-color,#e1b12c);box-shadow:0 0 0 5px rgba(225,177,44,.25)}
+.gt-fab .label{font-weight:700;letter-spacing:.3px}
+
+.gt-overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);backdrop-filter:blur(2px);z-index:999}
+
+/* Panel normal */
+/* Panel NORMAL (más ancho y alto) */
+.gt-panel{
+  position:fixed;
+  right:22px;
+  bottom:86px;
+  width: 520px; 
+   height: 740px;         /* antes 420px */
+  max-height: 154vh;      /* antes 78vh */
+  background:#fffdf9;
+  border:1px solid #f0e6d9;
+  border-radius:16px;
+  box-shadow:0 20px 50px rgba(0,0,0,.20);
+  z-index:1001;
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+}
+
+/* Panel EXPANDIDO (grande, pero NO pantalla completa) */
+.gt-panel.is-expanded{
+  right: 32px;           /* anclado esquina inf. derecha */
+  bottom: 110px;
+  width: 1040px;  
+  height: 540px;        /* más ancho */
+  max-height: 1190vh;      /* más alto */
+  left: auto;            /* no ocupar toda la página */
+  top: auto;
+  border-radius:18px;
+}
+
+
+/* Header */
+.gt-panel__header{
+  display:flex; align-items:center; justify-content:space-between;
+  padding:10px 12px; background:linear-gradient(0deg,#2c2c2c,#1a1a1a); color:#fff;
+}
+.brand{display:flex;align-items:center;gap:10px}
+.logo{font-size:22px}
+.titles h2{margin:0;font-family:var(--font-serif,serif);font-size:16px}
+.titles p{margin:0;opacity:.9;font-size:12px;font-family:var(--font-sans,ui-sans-serif)}
+.actions{display:flex;gap:6px}
+.ghost{all:unset; width:32px;height:32px; text-align:center; border-radius:8px; background:rgba(255,255,255,.08); cursor:pointer}
+.ghost:hover{background:rgba(255,255,255,.18)}
+.close{all:unset; width:32px;height:32px;text-align:center;border-radius:8px;background:rgba(255,255,255,.08);cursor:pointer}
+.close:hover{background:rgba(255,255,255,.18)}
+
+/* Cuerpo */
+.gt-panel__body{display:flex;flex:1;min-height:0}
+
+/* Hace que el body del panel reparta altura con flex */
+.gt-panel__body{
+  display: flex;
+  flex-direction: column;
+  min-height: 0;       /* <- MUY importante con flex */
+  height: 60vh;        /* puedes ajustar: 55–70vh según te guste */
+}
+
+/* Asegura que el chatbot “se estire” dentro del body */
+.gt-panel__body > app-chatbot{
+  flex: 1;
+  min-height: 0;
+  display: flex;       /* por si acaso */
+}
+
+.provider-toggle{
+  display:flex; gap:8px; align-items:center;
+}
+.pill{
+  border:1px solid #e6e2d9;
+  background:#f7f5ef;
+  color:#6a5b2a;
+  padding:6px 10px;
+  border-radius:999px;
+  font-weight:700;
+  cursor:pointer;
+}
+.pill.active{
+  background:#2d6cdf;         /* más notorio */
+  color:#fff;
+  border-color:#2d6cdf;
+  box-shadow:0 0 0 2px rgba(45,108,223,.15) inset;
+}
+.pill:hover{ filter:brightness(0.96); }
