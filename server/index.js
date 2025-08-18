@@ -16,10 +16,6 @@ function sseHead(res) {
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
 }
-function sseSend(res, event, payload) {
-  res.write(`event: ${event}\n`);
-  res.write(`data: ${JSON.stringify(payload)}\n\n`);
-}
 function writeSSE(res, event, obj) {
   res.write(`event: ${event}\n`);
   res.write(`data: ${JSON.stringify(obj)}\n\n`);
@@ -29,21 +25,32 @@ function writeSSE(res, event, obj) {
 const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 const PORT = process.env.PORT || 8080;
 
-// ====== Helpers visión/audio ======
+// ====== Utilidades ======
+function dataUrlParts(str) {
+  if (typeof str !== 'string') return null;
+  if (!str.startsWith('data:')) return null;
+  const [head, b64] = str.split(',', 2);
+  const mime = (head.match(/^data:(.*?);base64$/) || [])[1] || 'application/octet-stream';
+  return { mime, b64 };
+}
+function guessExt(mime) {
+  if (!mime) return 'bin';
+  if (mime.includes('webm')) return 'webm';
+  if (mime.includes('wav')) return 'wav';
+  if (mime.includes('mp3')) return 'mp3';
+  if (mime.includes('m4a')) return 'm4a';
+  if (mime.includes('ogg')) return 'ogg';
+  return 'bin';
+}
+
+// ================== VISIÓN ==================
 function imgPartFromDataUrl(dataUrl) {
-  // Chat Completions multimodal: type 'image_url'
   return { type: 'image_url', image_url: { url: dataUrl } };
 }
 
 async function openaiVisionClassify(imageDataUrl) {
-  // ⚠️ ahora devuelve descripción breve (dinámico)
   const messages = [
-    {
-      role: 'system',
-      content:
-        'Eres un experto en visión. Describe la imagen en español de forma breve y natural (1–2 frases). ' +
-        'Menciona qué es y algún detalle relevante. Si dudas, dilo.'
-    },
+    { role: 'system', content: 'Eres experto en visión. Describe brevemente la imagen en español (1–2 frases).' },
     {
       role: 'user',
       content: [ imgPartFromDataUrl(imageDataUrl), { type: 'text', text: 'Describe esta imagen de forma breve.' } ]
@@ -57,22 +64,12 @@ async function openaiVisionClassify(imageDataUrl) {
   return r.choices[0]?.message?.content?.trim() || 'No estoy seguro de lo que muestra.';
 }
 
-// —— NUEVO: streaming de detección ——
-// Emite por SSE:
-//   - durante el stream: eventos "delta" con líneas tipo "- objeto @ x=..% y=..% w=..% h=..%"
-//   - al final: evento "objects" con {objects:[{label, box:{x,y,w,h}}...]}, en porcentajes 0..100
+// —— STREAM de detección (para visionMode=detect) ——
 async function openaiVisionDetectStream(imageDataUrl, res) {
   const sys =
-    'Eres un detector de objetos. Responde en español, de forma estricta.\n' +
-    '1) Mientras analizas la imagen, VE listando (una por línea) los objetos encontrados con el formato EXACTO:\n' +
-    '- <etiqueta> @ x=<X>% y=<Y>% w=<W>% h=<H>%\n' +
-    '   * Usa porcentajes ENTEROS 0..100 (coordenadas relativas a la imagen).\n' +
-    '   * Si hay animales, usa etiquetas como: perro, gato, ave, etc.\n' +
-    '   * Si no estás 100% seguro, igual propone la mejor hipótesis con cajas aproximadas.\n' +
-    '2) Al terminar de listar, escribe una línea que diga exactamente: JSON:\n' +
-    '   y a continuación SOLO un JSON compacto con esta estructura EXACTA:\n' +
-    '   {"objects":[{"label":"pizza","box":{"x":10,"y":20,"w":40,"h":30}}, ...]}\n' +
-    '   (sin texto adicional después del JSON).';
+    'Eres un detector de objetos. Responde en español.\n' +
+    '1) Mientras analizas, lista líneas con "- <etiqueta> @ x=<X>% y=<Y>% w=<W>% h=<H>%".\n' +
+    '2) Luego escribe "JSON:" y SOLO {"objects":[{"label":"...","box":{"x":10,"y":20,"w":40,"h":30}},...]} (enteros 0..100).';
 
   const messages = [
     { role: 'system', content: sys },
@@ -80,19 +77,16 @@ async function openaiVisionDetectStream(imageDataUrl, res) {
       role: 'user',
       content: [
         { type: 'image_url', image_url: { url: imageDataUrl } },
-        { type: 'text', text: 'Detecta objetos y coordenadas (en %). Sigue el formato solicitado.' }
+        { type: 'text', text: 'Detecta objetos y coordenadas (en %).' }
       ]
     }
   ];
 
-  // 1) STREAMING de texto (líneas - objeto ...)
   const stream = await client.chat.completions.create({
     model: process.env.OPENAI_VISION_MODEL || 'gpt-4o-mini',
     messages,
     temperature: 0,
     stream: true,
-    // max_tokens opcional para alargar si corta pronto:
-    // max_tokens: 600,
   });
 
   let full = '';
@@ -100,53 +94,16 @@ async function openaiVisionDetectStream(imageDataUrl, res) {
     const delta = chunk.choices?.[0]?.delta?.content || '';
     if (delta) {
       full += delta;
-      // Envía lo que llega en vivo
       writeSSE(res, 'delta', { delta });
     }
   }
 
-  // 2) Intentar extraer el JSON del final
-  let objectsSent = false;
+  // Intentar extraer JSON de objetos
+  let sent = false;
   const m = full.match(/JSON:\s*({[\s\S]+})/);
   if (m) {
     try {
       const parsed = JSON.parse(m[1]);
-      const objs = Array.isArray(parsed.objects) ? parsed.objects : [];
-      const norm = objs.map(o => {
-        const b = o.box || {};
-        const clamp = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
-        return { label: String(o.label ?? '').trim() || 'objeto',
-                 box: { x: clamp(b.x), y: clamp(b.y), w: clamp(b.w), h: clamp(b.h) } };
-      });
-      writeSSE(res, 'objects', { objects: norm });
-      objectsSent = true;
-    } catch { /* sigue con fallback */ }
-  }
-
-  // 3) Fallback: pedir SOLO JSON en una segunda llamada (no-streaming)
-  if (!objectsSent) {
-    const sysJSON =
-      'Devuelve SOLO un JSON compacto con la forma {"objects":[{"label":"...","box":{"x":10,"y":20,"w":40,"h":30}},...]}. ' +
-      'Coordenadas en PORCENTAJE enteros 0..100. Sin texto extra.';
-    const r2 = await client.chat.completions.create({
-      model: process.env.OPENAI_VISION_MODEL || 'gpt-4o-mini',
-      messages: [
-        { role: 'system', content: sysJSON },
-        {
-          role: 'user',
-          content: [
-            { type: 'image_url', image_url: { url: imageDataUrl } },
-            { type: 'text', text: 'Solo JSON con objetos y cajas (x,y,w,h en % enteros 0..100).' }
-          ]
-        }
-      ],
-      temperature: 0,
-      response_format: { type: 'json_object' }
-    });
-
-    try {
-      const txt = r2.choices?.[0]?.message?.content || '{}';
-      const parsed = JSON.parse(txt);
       const objs = Array.isArray(parsed.objects) ? parsed.objects : [];
       const clamp = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
       const norm = objs.map(o => ({
@@ -154,27 +111,61 @@ async function openaiVisionDetectStream(imageDataUrl, res) {
         box: { x: clamp(o.box?.x), y: clamp(o.box?.y), w: clamp(o.box?.w), h: clamp(o.box?.h) }
       }));
       writeSSE(res, 'objects', { objects: norm });
-
-      if (norm.length === 0) {
-        writeSSE(res, 'delta', { delta: 'No se detectaron objetos.\n' });
-      }
-    } catch {
-      writeSSE(res, 'delta', { delta: 'No se detectaron objetos.\n' });
-    }
+      sent = true;
+    } catch {}
   }
+
+  if (!sent) writeSSE(res, 'delta', { delta: 'No se detectaron objetos.\n' });
 }
 
-// ================== /vision-label (OpenAI) ==================
+// —— NO-STREAM: detección JSON para /vision-detect ——
+async function openaiVisionDetectJSON(imageDataUrl) {
+  const sys =
+    'Devuelve SOLO {"objects":[{"label":"...","box":{"x":10,"y":20,"w":40,"h":30}},...]}. Coordenadas en porcentaje enteros 0..100.';
+  const r = await client.chat.completions.create({
+    model: process.env.OPENAI_VISION_MODEL || 'gpt-4o-mini',
+    messages: [
+      { role: 'system', content: sys },
+      {
+        role: 'user',
+        content: [
+          { type: 'image_url', image_url: { url: imageDataUrl } },
+          { type: 'text', text: 'Solo JSON con objetos (x,y,w,h en % enteros 0..100).' }
+        ]
+      }
+    ],
+    temperature: 0,
+    response_format: { type: 'json_object' }
+  });
+
+  let detections = [];
+  try {
+    const parsed = JSON.parse(r.choices?.[0]?.message?.content || '{}');
+    const objs = Array.isArray(parsed.objects) ? parsed.objects : [];
+    const clamp = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+    detections = objs.map(o => ({
+      label: String(o.label ?? '').trim() || 'objeto',
+      box: { x: clamp(o.box?.x), y: clamp(o.box?.y), w: clamp(o.box?.w), h: clamp(o.box?.h) }
+    }));
+  } catch {
+    detections = [];
+  }
+
+  const names = detections.map(d => d.label).filter(Boolean);
+  const summary = names.length ? `Objetos detectados: ${names.join(', ')}.` : 'No se detectaron objetos.';
+  return { image: undefined, detections, summary };
+}
+
+// ================== UPLOAD helper ==================
 const upload = multer({ storage: multer.memoryStorage() });
 
+// ================== /vision-label ==================
 app.post('/vision-label', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No se encontró el archivo' });
-
     const mime = req.file.mimetype || 'image/jpeg';
     const b64  = req.file.buffer.toString('base64');
     const dataUrl = `data:${mime};base64,${b64}`;
-
     const label = await openaiVisionClassify(dataUrl);
     return res.json({ prediction: label });
   } catch (err) {
@@ -183,99 +174,65 @@ app.post('/vision-label', upload.single('file'), async (req, res) => {
   }
 });
 
-// ====== (Opcional) Proxys GCP existentes (sin cambios) ======
-app.post('/gcp/classify', async (req, res) => {
+// ================== /vision-detect ==================
+app.post('/vision-detect', upload.single('file'), async (req, res) => {
   try {
-    const { imageBase64 } = req.body || {};
-    if (!imageBase64) return res.status(400).send('imageBase64 requerido');
-
-    const url = process.env.GCP_CLASSIFY_URL;
-    if (!url) return res.status(500).send('GCP_CLASSIFY_URL no configurada');
-
-    const gr = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: imageBase64 })
-    });
-
-    if (!gr.ok) {
-      const txt = await gr.text().catch(() => '');
-      return res.status(502).send(`GCP classify error: ${txt || gr.status}`);
-    }
-
-    const data = await gr.json().catch(() => ({}));
-    const label = data.label ?? data.prediction ?? data.result ?? 'Etiqueta no disponible';
-    const score = data.score ?? data.confidence;
-
-    sseHead(res);
-    const texto = score != null ? `Etiqueta: ${label} (conf: ${Math.round(score * 100) / 100})`
-                                : `Etiqueta: ${label}`;
-    sseSend(res, 'delta', { delta: texto });
-    sseSend(res, 'done', { done: true });
-    res.end();
-  } catch (e) {
-    res.status(500).send(String(e));
+    if (!req.file) return res.status(400).json({ error: 'No se encontró el archivo' });
+    const mime = req.file.mimetype || 'image/jpeg';
+    const b64  = req.file.buffer.toString('base64');
+    const dataUrl = `data:${mime};base64,${b64}`;
+    const out = await openaiVisionDetectJSON(dataUrl);
+    return res.json(out);
+  } catch (err) {
+    console.error('[POST /vision-detect]', err);
+    return res.status(500).json({ error: 'Fallo en detección' });
   }
 });
 
-app.post('/gcp/detect', async (req, res) => {
-  try {
-    const { imageBase64 } = req.body || {};
-    if (!imageBase64) return res.status(400).send('imageBase64 requerido');
-
-    const url = process.env.GCP_DETECT_URL;
-    if (!url) return res.status(500).send('GCP_DETECT_URL no configurada');
-
-    const gr = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: imageBase64 })
-    });
-
-    if (!gr.ok) {
-      const txt = await gr.text().catch(() => '');
-      return res.status(502).send(`GCP detect error: ${txt || gr.status}`);
-    }
-
-    const data = await gr.json().catch(() => ({}));
-    const objects = Array.isArray(data.objects) ? data.objects : [];
-
-    sseHead(res);
-    const nombres = objects.map(o => o.label).filter(Boolean);
-    const texto = nombres.length ? `Detectados: ${nombres.join(', ')}` : 'No se detectaron objetos.';
-    sseSend(res, 'delta', { delta: texto, objects });
-    sseSend(res, 'done', { done: true });
-    res.end();
-  } catch (e) {
-    res.status(500).send(String(e));
-  }
-});
-
-// ====== Transcripción (Whisper) y TTS ======
+// ====== Transcripción (arreglado) ======
 async function openaiTranscribe(audioBase64) {
-  // Convierte base64 -> File compatible con SDK
-  const buffer = Buffer.from(audioBase64, 'base64');
-  const file = await toFile(buffer, 'audio.webm', { type: 'audio/webm' });
+  // Permitir base64 “puro” o dataURL
+  let b64 = audioBase64;
+  let mime = 'audio/webm';
+  const parts = dataUrlParts(audioBase64);
+  if (parts) { b64 = parts.b64; mime = parts.mime || mime; }
+  const ext = guessExt(mime);
 
-  // Usa Whisper-1 (o gpt-4o-transcribe si lo prefieres)
-  const response = await client.audio.transcriptions.create({
+  const buffer = Buffer.from(b64, 'base64');
+  const file = await toFile(buffer, `audio.${ext}`, { type: mime });
+
+  // 1) Intentar con gpt-4o-mini-transcribe (nuevo)
+  try {
+    const r1 = await client.audio.transcriptions.create({
+      file,
+      model: process.env.OPENAI_TRANSCRIBE_MODEL || 'gpt-4o-mini-transcribe',
+      // sin response_format: la SDK devuelve objeto { text }
+      language: 'es'
+    });
+    const text1 = (typeof r1 === 'string' ? r1 : (r1.text ?? '')).toString().trim();
+    if (text1) return text1;
+  } catch (e) {
+    // sigue al fallback
+  }
+
+  // 2) Fallback a whisper-1 (clásico)
+  const r2 = await client.audio.transcriptions.create({
     file,
     model: 'whisper-1',
-    response_format: 'text'
+    language: 'es'
+    // OJO: no usar response_format:'text' para que siempre venga { text }
   });
-
-  // En el SDK v4, el campo de texto viene como `text` (string)
-  const text = (response?.text ?? '').toString().trim();
-  return text || '(sin transcripción)';
+  const text2 = (typeof r2 === 'string' ? r2 : (r2.text ?? '')).toString().trim();
+  return text2 || '(sin transcripción)';
 }
 
+// ====== TTS opcional ======
 async function openaiTTS(text) {
   const speech = await client.audio.speech.create({
-    model: 'tts-1',       // o 'tts-1-hd'
-    voice: 'nova',        // alloy | echo | fable | onyx | nova | shimmer
+    model: 'tts-1',
+    voice: 'nova',
     input: text
   });
-
   const buffer = Buffer.from(await speech.arrayBuffer());
   return buffer.toString('base64');
 }
@@ -290,38 +247,34 @@ app.post('/chat-stream', async (req, res) => {
   try {
     // 1) Visión
     if (imageBase64 && settings?.visionMode && settings.visionMode !== 'none') {
-      if (provider === 'gcp') {
-        // aquí podrías redirigir a tus endpoints GCP si quisieras
-      } else {
-        if (settings.visionMode === 'classify') {
-          const desc = await openaiVisionClassify(imageBase64);
-          writeSSE(res, 'delta', { delta: `🖼️ ${desc}\n` });
-          // seguimos con chat si además hay texto del usuario...
-        } else if (settings.visionMode === 'detect') {
-          // —— STREAMING detección —— (texto incremental + JSON final con boxes)
-          await openaiVisionDetectStream(imageBase64, res);
-          writeSSE(res, 'done', { done: true });
-          res.end();
-          return; // no mezclamos con chat para este caso
-        }
+      if (settings.visionMode === 'classify') {
+        const desc = await openaiVisionClassify(imageBase64);
+        writeSSE(res, 'delta', { delta: `🖼️ ${desc}\n` });
+      } else if (settings.visionMode === 'detect') {
+        await openaiVisionDetectStream(imageBase64, res);
+        writeSSE(res, 'done', { done: true });
+        res.end();
+        return;
       }
     }
 
     // 2) Audio
-    let finalUserMsg = message || '';
+    let finalUserMsg = (message || '').trim();
     if (audioBase64) {
       if (settings?.audioMode === 'transcribe') {
         const text = await openaiTranscribe(audioBase64);
         finalUserMsg = (finalUserMsg ? finalUserMsg + '\n\n' : '') + `Transcripción: ${text}`;
         writeSSE(res, 'delta', { delta: `(🎙 ${text})\n` });
       } else {
-        finalUserMsg = (finalUserMsg ? finalUserMsg + '\n\n' : '') + '[Audio del usuario adjunto]';
+        // ENTENDER DIRECTO (no mostrar la transcripción)
+        const text = await openaiTranscribe(audioBase64);
+        finalUserMsg = (finalUserMsg ? finalUserMsg + '\n\n' : '') + text;
       }
     }
 
     // 3) Texto (OpenAI)
-    if (provider === 'gcp') {
-      writeSSE(res, 'delta', { delta: 'Estás usando GCP (placeholder de prueba). ' });
+    if (provider !== 'openai') {
+      writeSSE(res, 'delta', { delta: 'Estás usando GCP (placeholder).' });
     } else {
       const sys = `Rol: Asistente del restaurante Grand Torino. Responde en español con tono cercano-profesional.`;
       const parts = [{ type: 'text', text: finalUserMsg || 'Hola' }];
@@ -348,11 +301,9 @@ app.post('/chat-stream', async (req, res) => {
         }
       }
 
-      // 4) TTS opcional
       if (settings?.voiceReply && full.trim()) {
         try {
           const b64 = await openaiTTS(full);
-          // Espaciadores para separar el texto del binario en front que parsea SSE como deltas
           for (let i = 0; i < 20; i++) writeSSE(res, 'delta', { delta: '' });
           writeSSE(res, 'delta', { ttsAudio: b64 });
         } catch {}

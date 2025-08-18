@@ -28,8 +28,8 @@ export class ChatbotComponent implements OnDestroy {
   @Input() provider: Provider = 'openai';
 
   // Controles
-  visionMode: VisionMode = 'none';          // 'none' | 'classify' | 'detect'
-  voiceReply = false;                       // TTS
+  visionMode: VisionMode = 'none';
+  voiceReply = false;
   audioMode: 'transcribe' | 'direct' = 'transcribe';
 
   messages: Msg[] = [
@@ -61,7 +61,12 @@ export class ChatbotComponent implements OnDestroy {
   constructor(private chat: ChatService) {}
   ngOnDestroy(): void { clearInterval(this.clockId); }
 
-  /** Aviso visible cuando el widget cambia de proveedor */
+  setProvider(p: Provider) {
+    this.provider = p;
+    const human = p === 'openai' ? 'OpenAI' : (p === 'gcp' ? 'GCP' : 'Cloud');
+    this.announceProviderChange(human);
+  }
+
   announceProviderChange(human: string) {
     this.messages.push({
       text: `🔄 Proveedor activo: ${human}.`,
@@ -156,72 +161,59 @@ export class ChatbotComponent implements OnDestroy {
     };
 
     try {
-      // --- VISIÓN (OpenAI o LOCAL Flask) ---
+      // --- VISIÓN (según proveedor) ---
       if (imgToSend) {
-        // 1) OpenAI + classify
-        if (this.provider === 'openai' && this.visionMode === 'classify') {
-          const label = await this.chat.classifyImageOpenAIFromDataUrl(imgToSend);
-          botMsg.text = `🔎 Etiqueta detectada: ${label}`;
-          this.typing = false;
-          this.scrollToBottom();
-          return; // no hacemos streaming de texto
+        if (this.visionMode === 'classify') {
+          if (this.provider === 'openai') {
+            const label = await this.chat.classifyImageOpenAIFromDataUrl(imgToSend);
+            botMsg.text = `🔎 Etiqueta detectada: ${label}`;
+            this.typing = false; this.scrollToBottom(); return;
+          } else {
+            const label = await this.chat.classifyImageGCP(imgToSend);
+            botMsg.text = `🔎 Etiqueta detectada: ${label}`;
+            this.typing = false; this.scrollToBottom(); return;
+          }
         }
 
-        // 2) LOCAL (Flask) + classify
-        if (this.provider !== 'openai' && this.visionMode === 'classify') {
-          const label = await this.chat.classifyImageGCP(imgToSend); // apunta a Flask /predict
-          botMsg.text = `🔎 Etiqueta detectada: ${label}`;
-          this.typing = false;
-          this.scrollToBottom();
-          return;
-        }
-
-        // 3) Detect
         if (this.visionMode === 'detect') {
           if (this.provider === 'openai') {
-            // OpenAI: resumen + imagen con recuadros (si tu backend Node lo genera)
             const res = await this.chat.detectObjectsOpenAIFromDataUrl(imgToSend);
             botMsg.text    = res.summary ?? (res.detections?.length ? `🔎 Objetos: ${res.detections.map(o => o.label).join(', ')}` : 'No se detectaron objetos.');
             botMsg.image   = res.image ?? null;
             botMsg.objects = res.detections ?? [];
-            this.typing = false;
-            this.scrollToBottom();
-            return;
-          } else {
-            // LOCAL Flask (STREAM): pintamos cajas en vivo desde /detect_stream
-            const SHOW_DELTAS = false; // cambia a true si quieres ver las líneas "- label @ x% y% w% h%"
-            botMsg.image   = imgToSend;  // misma imagen del usuario
-            botMsg.objects = [];         // empezamos sin cajas
-
-            for await (const raw of this.chat.detectObjectsLocalStreamFromDataUrl(imgToSend)) {
-              const evt: any = raw;
-
-              // delta puede venir plano (por nuestro readSSE) o anidado en data
-              const delta = evt.delta ?? evt?.data?.delta;
-              if (delta && SHOW_DELTAS) botMsg.text += delta;
-
-              // objects puede venir plano o anidado en data
-              const objs = (evt.objects ?? evt?.data?.objects) as DetObj[] | undefined;
-              if (Array.isArray(objs) && objs.length) {
-                botMsg.objects = [ ...(botMsg.objects ?? []), ...objs ];
-              }
-
-              // done (opcional)
-              if (evt.done === true || evt?.data?.done === true) {
-                break;
-              }
-
-              this.scrollToBottom();
-            }
-
-            this.typing = false;
-            this.scrollToBottom();
-            return;
+            this.typing = false; this.scrollToBottom(); return;
           }
+
+          if (this.provider === 'cloud') {
+            // ⬅️ NUEVO: llamada a Cloud Run
+            const res = await this.chat.detectObjectsCloudFromDataUrl(imgToSend);
+            botMsg.text    = res.summary ?? (res.detections?.length ? `🔎 Objetos: ${res.detections.map(o => o.label).join(', ')}` : 'No se detectaron objetos.');
+            botMsg.image   = imgToSend;
+            botMsg.objects = res.detections ?? [];
+            this.typing = false; this.scrollToBottom(); return;
+          }
+
+          // provider === 'gcp' (local Flask) con stream de cajas
+          const SHOW_DELTAS = false;
+          botMsg.image   = imgToSend;
+          botMsg.objects = [];
+          for await (const raw of this.chat.detectObjectsLocalStreamFromDataUrl(imgToSend)) {
+            const evt: any = raw;
+            const delta = evt.delta ?? evt?.data?.delta;
+            if (delta && SHOW_DELTAS) botMsg.text += delta;
+
+            const objs = (evt.objects ?? evt?.data?.objects) as DetObj[] | undefined;
+            if (Array.isArray(objs) && objs.length) {
+              botMsg.objects = [ ...(botMsg.objects ?? []), ...objs ];
+            }
+            if (evt.done === true || evt?.data?.done === true) break;
+            this.scrollToBottom();
+          }
+          this.typing = false; this.scrollToBottom(); return;
         }
       }
 
-      // --- TEXTO (streaming con OpenAI) ---
+      // --- TEXTO normal ---
       for await (const evt of this.chat.streamChat(payload)) {
         this.consumeDelta(evt, botMsg);
       }
@@ -236,10 +228,7 @@ export class ChatbotComponent implements OnDestroy {
   }
 
   private consumeDelta(evt: StreamDelta, botMsg: Msg) {
-    if (evt.error) {
-      botMsg.text = `⚠️ ${evt.error}`;
-      return;
-    }
+    if (evt.error) { botMsg.text = `⚠️ ${evt.error}`; return; }
     if ((evt as any).delta) {
       botMsg.text += (evt as any).delta;
       this.scrollToBottomSoon();

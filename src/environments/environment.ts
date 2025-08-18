@@ -12,6 +12,6 @@ export const environment = {
 
   BACKEND_GCP_PREDICT: 'http://127.0.0.1:5000/predict',
 
-  // reservado para futuro:
-  BACKEND_GCP_DETECT_URL: ''
+  // ⬇️ Cloud Run para detección de objetos
+  BACKEND_GCP_DETECT_URL: 'https://img-clasificacion-rest-919573498890.us-central1.run.app'
 };

@@ -57,17 +57,14 @@ export class ChatService {
   // ===================== CLASIFICACIÓN (FLASK LOCAL) =====================
 
   async classifyImageGCP(imageBase64: string): Promise<string> {
-    // En este flujo, 'gcp' apunta al Flask local
     return this.classifyImageLocalFromDataUrl(imageBase64);
   }
 
-  /** Convierte dataURL -> File y envía al Flask local */
   async classifyImageLocalFromDataUrl(dataUrl: string, filename = 'upload.jpg'): Promise<string> {
     const file = this.dataUrlToFile(dataUrl, filename);
     return this.classifyImageLocalFromFile(file);
   }
 
-  /** Envía File como multipart/form-data (clave 'file') al Flask local */
   async classifyImageLocalFromFile(file: File): Promise<string> {
     const base = (environment.BACKEND_GCP_URL || 'http://127.0.0.1:5000').replace(/\/+$/, '');
     const url = `${base}/predict`;
@@ -98,13 +95,11 @@ export class ChatService {
 
   // ===================== DETECCIÓN LOCAL (FLASK) =====================
 
-  /** dataURL -> File -> POST /detect_boxes -> retorna cajas JSON */
   async detectObjectsLocalFromDataUrl(dataUrl: string, filename = 'upload.jpg'): Promise<Detection[]> {
     const file = this.dataUrlToFile(dataUrl, filename);
     return this.detectObjectsLocalFromFile(file);
   }
 
-  /** POST /detect_boxes (JSON) */
   async detectObjectsLocalFromFile(file: File): Promise<Detection[]> {
     const base = (environment.BACKEND_GCP_URL || 'http://127.0.0.1:5000').replace(/\/+$/, '');
     const url = `${base}/detect_boxes`;
@@ -132,13 +127,11 @@ export class ChatService {
     return arr;
   }
 
-  /** (Opcional) dataURL -> File -> POST /detect -> devuelve imagen anotada (dataURL) */
   async getAnnotatedImageLocalFromDataUrl(dataUrl: string, filename = 'upload.jpg'): Promise<string> {
     const file = this.dataUrlToFile(dataUrl, filename);
     return this.getAnnotatedImageLocalFromFile(file);
   }
 
-  /** (Opcional) POST /detect -> Blob -> dataURL */
   async getAnnotatedImageLocalFromFile(file: File): Promise<string> {
     const base = (environment.BACKEND_GCP_URL || 'http://127.0.0.1:5000').replace(/\/+$/, '');
     const url = `${base}/detect`;
@@ -160,7 +153,6 @@ export class ChatService {
   }
 
   // -------- STREAM de detección local (Flask /detect_stream) --------
-  /** Devuelve eventos SSE: {delta? string, objects?: Detection[], done?: true} */
   async *detectObjectsLocalStreamFromDataUrl(dataUrl: string, filename = 'upload.jpg'): AsyncGenerator<any> {
     const file = this.dataUrlToFile(dataUrl, filename);
     const base = (environment.BACKEND_GCP_URL || 'http://127.0.0.1:5000').replace(/\/+$/, '');
@@ -189,20 +181,17 @@ export class ChatService {
     }
 
     for await (const evt of readSSE(resp.body)) {
-      // evt viene parseado del SSE: { event: 'delta'|'objects'|'done'|..., data: {...} } -> readSSE ya normaliza a {delta?, objects?, done?}
       yield evt as any;
     }
   }
 
-  // ===================== DETECCIÓN CON OPENAI (vía tu backend Node) =====================
+  // ===================== DETECCIÓN CON OPENAI (backend Node) =====================
 
-  /** Recibe dataURL, lo convierte a File y llama a /vision-detect */
   async detectObjectsOpenAIFromDataUrl(dataUrl: string, filename = 'upload.jpg'): Promise<DetectionResponse> {
     const file = this.dataUrlToFile(dataUrl, filename);
     return this.detectObjectsOpenAIFromFile(file);
   }
 
-  /** Envía File a /vision-detect y espera { image, detections, summary } */
   async detectObjectsOpenAIFromFile(file: File): Promise<DetectionResponse> {
     const baseRaw = (environment.BACKEND_OPENAI_URL || 'http://localhost:8080').replace(/\/+$/, '');
     const base = baseRaw.replace(/\/chat-stream$/, '');
@@ -224,7 +213,6 @@ export class ChatService {
 
     const text = await resp.text().catch(() => '');
 
-    // fallback si /vision-detect no existe
     if (resp.status === 404) {
       const label = await this.classifyImageOpenAIFromFile(file);
       return {
@@ -242,15 +230,13 @@ export class ChatService {
     return data;
   }
 
-  // ===================== CLASIFICACIÓN CON OPENAI (vía tu backend Node) =====================
+  // ===================== CLASIFICACIÓN CON OPENAI (backend Node) =====================
 
-  /** Recibe dataURL, lo convierte a File y llama a /vision-label */
   async classifyImageOpenAIFromDataUrl(dataUrl: string, filename = 'upload.jpg'): Promise<string> {
     const file = this.dataUrlToFile(dataUrl, filename);
     return this.classifyImageOpenAIFromFile(file);
   }
 
-  /** Envía File a /vision-label y espera { prediction } */
   async classifyImageOpenAIFromFile(file: File): Promise<string> {
     const baseRaw = (environment.BACKEND_OPENAI_URL || 'http://localhost:8080').replace(/\/+$/, '');
     const base = baseRaw.replace(/\/chat-stream$/, '');
@@ -280,12 +266,92 @@ export class ChatService {
     return label;
   }
 
+  // ===================== DETECCIÓN EN CLOUD RUN (nuevo) =====================
+
+  async detectObjectsCloudFromDataUrl(dataUrl: string, filename = 'upload.jpg'): Promise<DetectionResponse> {
+    const file = this.dataUrlToFile(dataUrl, filename);
+    return this.detectObjectsCloudFromFile(file);
+  }
+
+  /**
+   * Envía la imagen al endpoint Cloud Run indicado en environment.BACKEND_GCP_DETECT_URL.
+   * Espera formatos comunes y los normaliza a { detections:[{label, box?}], summary }.
+   */
+  async detectObjectsCloudFromFile(file: File): Promise<DetectionResponse> {
+    const base = (environment.BACKEND_GCP_DETECT_URL || '').replace(/\/+$/, '');
+    if (!base) throw new Error('BACKEND_GCP_DETECT_URL no configurado');
+
+    // Intentamos primero raíz (POST /), si falla probamos /detect y /detect_boxes.
+    const candidates = [base, `${base}/detect`, `${base}/detect_boxes`];
+
+    const form = new FormData();
+    form.append('file', file, file.name);
+
+    let lastErr = '';
+    for (const url of candidates) {
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          body: form,
+          headers: { Accept: 'application/json' }
+        });
+
+        const text = await resp.text().catch(() => '');
+        if (!resp.ok) { lastErr = `HTTP ${resp.status} ${text}`; continue; }
+
+        const data = text ? JSON.parse(text) : {};
+
+        // Normalización de formas comunes
+        let detections: Detection[] = [];
+
+        if (Array.isArray(data)) {
+          // p.ej. [{label, x,y,w,h}] o [{class, bbox:[x,y,w,h]}]
+          detections = this.normalizeArrayDetections(data);
+        } else if (Array.isArray(data?.detections)) {
+          detections = this.normalizeArrayDetections(data.detections);
+        } else if (Array.isArray(data?.objects)) {
+          detections = this.normalizeArrayDetections(data.objects);
+        } else if (typeof data?.label === 'string') {
+          detections = [{ label: String(data.label) }];
+        }
+
+        const names = detections.map(d => d.label).filter(Boolean);
+        const summary = names.length ? `Objetos detectados: ${names.join(', ')}.` : 'No se detectaron objetos.';
+
+        return { image: data?.image, detections, summary };
+      } catch (e: any) {
+        lastErr = e?.message || 'Network/parse error';
+      }
+    }
+    throw new Error(`Cloud Run detect error: ${lastErr || 'sin respuesta válida'}`);
+  }
+
+  private normalizeArrayDetections(arr: any[]): Detection[] {
+    const clamp = (v: any) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+    return arr.map((o: any) => {
+      const label = String(o?.label ?? o?.name ?? o?.class ?? 'objeto');
+      // Intentar distintas estructuras de bbox
+      let box: Detection['box'] | undefined;
+
+      if (o?.box && typeof o.box === 'object') {
+        box = {
+          x: clamp(o.box.x), y: clamp(o.box.y),
+          w: clamp(o.box.w ?? o.box.width), h: clamp(o.box.h ?? o.box.height)
+        };
+      } else if (Array.isArray(o?.bbox) && o.bbox.length >= 4) {
+        // [x,y,w,h] ya en porcentaje
+        box = { x: clamp(o.bbox[0]), y: clamp(o.bbox[1]), w: clamp(o.bbox[2]), h: clamp(o.bbox[3]) };
+      }
+      return { label, box };
+    });
+  }
+
   // ===================== Utilidades =====================
 
   /** dataURL -> File */
   private dataUrlToFile(dataUrl: string, filename: string): File {
     const [header, b64] = dataUrl.split(',');
-    const mime = (header.match(/data:(.*?);base64/) || [])[1] || 'image/jpeg';
+    const mime = (header?.match(/data:(.*?);base64/) || [])[1] || 'image/jpeg';
     const bin = atob(b64);
     const u8 = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);

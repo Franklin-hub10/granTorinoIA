@@ -34,7 +34,7 @@
     </div>
   </div>
 
-  <!-- Controles (visión / voz / audio) -->
+  <!-- Controles (visión / voz / audio / proveedor) -->
   <div class="controls">
     <label>Visión:
       <select [(ngModel)]="visionMode">
@@ -43,15 +43,39 @@
         <option value="detect">Detectar objetos</option>
       </select>
     </label>
+
     <label class="ml">
       <input type="checkbox" [(ngModel)]="voiceReply"> Respuesta por voz
     </label>
+
     <label class="ml">Audio:
       <select [(ngModel)]="audioMode">
         <option value="transcribe">Transcribir</option>
         <option value="direct">Entender directo</option>
       </select>
     </label>
+
+    <!-- Proveedor -->
+   <div class="ml providers">
+  <button type="button" class="chip"
+          [class.active]="provider==='openai'"
+          (click)="setProvider('openai')">
+    OpenAI
+  </button>
+
+  <button type="button" class="chip"
+          [class.active]="provider==='gcp'"
+          (click)="setProvider('gcp')">
+    GCP
+  </button>
+
+  <button type="button" class="chip"
+          [class.active]="provider==='cloud'"
+          (click)="setProvider('cloud')">
+    Cloud
+  </button>
+</div>
+
 
     <button class="ml rec-btn" [class.is-rec]="recording" (click)="toggleRecord()">
       {{ recording ? '■ Detener' : '🎙 Grabar' }}
