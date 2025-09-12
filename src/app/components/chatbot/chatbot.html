@@ -1,111 +1,51 @@
-<div class="chat-shell">
-  <!-- Mensajes -->
-  <div class="messages" #messagesBox (scroll)="onMessagesScroll($event)">
-    <div *ngFor="let m of messages" class="msg" [class.user]="m.type==='user'" [class.bot]="m.type==='bot'">
-      <div class="bubble">
-
-        <!-- Imagen + overlay de detecciones -->
-        <ng-container *ngIf="m.image">
-          <div class="image-wrap">
-            <img class="bubble-img" [src]="m.image" alt="adjunto" (load)="onImageLoad()">
-            <div *ngIf="m.objects?.length" class="objects">
-              <div *ngFor="let o of m.objects" class="box"
-                   [style.left.%]="o.box?.x ?? 0"
-                   [style.top.%]="o.box?.y ?? 0"
-                   [style.width.%]="o.box?.w ?? 0"
-                   [style.height.%]="o.box?.h ?? 0">
-                <span class="label">{{ o.label }}</span>
-              </div>
-            </div>
-          </div>
-        </ng-container>
-
-        <!-- Texto -->
-        <div class="text" [innerText]="m.text"></div>
-
-        <div class="meta">{{ m.timestamp | date:'short' }}</div>
-      </div>
-    </div>
-
-    <div *ngIf="typing" class="msg bot">
-      <div class="bubble typing">
-        <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+<div class="gt-chat">
+  <div class="gt-chat__header">
+    <div class="gt-chat__brand">
+      <div class="gt-chat__logo">🍝</div>
+      <div>
+        <div class="gt-chat__title">Grand Torino</div>
+        <div class="gt-chat__subtitle">Asistente del restaurante</div>
       </div>
     </div>
   </div>
 
-  <!-- Controles (visión / voz / audio / proveedor) -->
-  <div class="controls">
-    <label>Visión:
-      <select [(ngModel)]="visionMode">
-        <option value="none">Ninguna</option>
-        <option value="classify">Clasificar</option>
-        <option value="detect">Detectar objetos</option>
-      </select>
-    </label>
+  <div class="gt-chat__messages" #messagesBox>
+    <div *ngFor="let m of messages" class="msg" [class.msg--me]="m.type==='user'">
+      <div class="bubble" [innerHTML]="renderMessage(m)"></div>
+    </div>
 
-    <label class="ml">
-      <input type="checkbox" [(ngModel)]="voiceReply"> Respuesta por voz
-    </label>
-
-    <label class="ml">Audio:
-      <select [(ngModel)]="audioMode">
-        <option value="transcribe">Transcribir</option>
-        <option value="direct">Entender directo</option>
-      </select>
-    </label>
-
-    <!-- Proveedor -->
-   <div class="ml providers">
-  <button type="button" class="chip"
-          [class.active]="provider==='openai'"
-          (click)="setProvider('openai')">
-    OpenAI
-  </button>
-
-  <button type="button" class="chip"
-          [class.active]="provider==='gcp'"
-          (click)="setProvider('gcp')">
-    GCP
-  </button>
-
-  <button type="button" class="chip"
-          [class.active]="provider==='cloud'"
-          (click)="setProvider('cloud')">
-    Cloud
-  </button>
-</div>
-
-
-    <button class="ml rec-btn" [class.is-rec]="recording" (click)="toggleRecord()">
-      {{ recording ? '■ Detener' : '🎙 Grabar' }}
-    </button>
+    <div *ngIf="typing" class="msg">
+      <div class="bubble bubble--typing"><span></span><span></span><span></span></div>
+    </div>
   </div>
 
-  <!-- Composer -->
-  <form class="composer" (submit)="sendMessage()">
-    <div class="composer__inner">
-      <input #fileInput id="img-input" type="file" accept="image/*" (change)="onFileSelected($event)" hidden/>
+  <form class="gt-chat__composer" (submit)="sendMessage()">
+    <div class="composer__row">
+      <button type="button"
+              class="btn icon"
+              [class.is-rec]="recording"
+              (click)="toggleDictation()"
+              title="Hablar">
+        🎙
+      </button>
 
-      <textarea #composerInput class="composer__input" name="draft" [(ngModel)]="userMessage"
-                placeholder="Escribe un mensaje…" rows="1"
-                (input)="autoGrow(composerInput)" (keydown)="onKeyDown($event)" autocomplete="off"></textarea>
+      <input
+        class="composer__input"
+        type="text"
+        [(ngModel)]="userMessage"
+        name="draft"
+        placeholder="Escriba un mensaje…"
+        (keydown)="onKeyDown($event)"
+        autocomplete="off"/>
 
-      <div class="composer__actions">
-        <button type="button" class="attach-btn" (click)="fileInput.click()">📎 <span>Adjuntar</span></button>
-        <button type="submit" class="send-btn"
-                [disabled]="((userMessage || '').trim().length === 0) && !selectedImage">Enviar</button>
-      </div>
+      <button class="btn primary" type="submit" [disabled]="(userMessage || '').trim().length===0">
+        Enviar
+      </button>
     </div>
 
-    <div class="attach-preview" *ngIf="selectedImage">
-      <img [src]="selectedImage" alt="imagen adjunta">
-      <button type="button" class="remove" (click)="removeSelectedImage()" aria-label="Quitar">×</button>
-    </div>
-
-    <div class="hints">
-      Enter para enviar • Shift+Enter para salto de línea
-      <span *ngIf="selectedImage">• 1 imagen adjunta</span>
-    </div>
+    <label class="composer__toggle">
+      <input type="checkbox" [(ngModel)]="voiceReply" name="voiceReply">
+      <span>Respuesta por voz</span>
+    </label>
   </form>
 </div>

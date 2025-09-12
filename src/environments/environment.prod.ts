@@ -1,6 +1,5 @@
 export const environment = {
   production: true,
-  PROVIDER: 'openai' as 'openai' | 'gcp',
-  BACKEND_OPENAI_URL: 'https://<cloud-run-openai>/chat-stream',
-  BACKEND_GCP_URL:    'https://<cloud-run-gcp>/chat-stream',
+  BACKEND_URL: 'https://TU_DOMINIO_BACKEND', // 👈 URL de tu backend desplegado (Cloud Run, Render, etc.)
+  GT_ORQUESTADOR: 'asst_zeCMwMFsCLUbynBlJbbb4yDD'       // mismo ID del Orquestador
 };

@@ -17,12 +17,6 @@
       </div>
     </div>
 
-    <!-- Toggle proveedor (OpenAI / GCP) -->
-    <div class="provider-toggle">
-      <button class="pill" [class.active]="provider === 'openai'" (click)="setProvider('openai')">OpenAI</button>
-      <button class="pill" [class.active]="provider === 'gcp'" (click)="setProvider('gcp')">GCP</button>
-    </div>
-
     <div class="actions">
       <button class="ghost"
               (click)="toggleExpand()"
@@ -32,7 +26,7 @@
   </header>
 
   <div class="gt-panel__body">
-    <!-- Pasamos el provider al chatbot -->
-    <app-chatbot [provider]="provider"></app-chatbot>
+    <!-- Proveedor fijo, ya no se pasa como input -->
+    <app-chatbot></app-chatbot>
   </div>
 </div>

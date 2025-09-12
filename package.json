@@ -1,25 +1,17 @@
 {
   "name": "grand-torino",
   "version": "0.0.0",
+  "private": true,
   "scripts": {
-    "ng": "ng",
+    "serve:server": "tsx server/index.ts",  
+    "serve:ui": "ng serve",
     "start": "ng serve",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
     "serve:ssr:grand_torino": "node dist/grand_torino/server/server.mjs"
   },
-  "prettier": {
-    "overrides": [
-      {
-        "files": "*.html",
-        "options": {
-          "parser": "angular"
-        }
-      }
-    ]
-  },
-  "private": true,
+  "prettier": { "overrides": [ { "files": "*.html", "options": { "parser": "angular" } } ] },
   "dependencies": {
     "@angular/common": "^20.1.0",
     "@angular/compiler": "^20.1.0",
@@ -31,10 +23,10 @@
     "@angular/ssr": "^20.1.5",
     "canvas": "^3.1.2",
     "cors": "^2.8.5",
-    "dotenv": "^17.2.1",
+    "dotenv": "^17.2.2",
     "express": "^5.1.0",
     "multer": "^2.0.2",
-    "openai": "^5.12.2",
+    "openai": "^5.20.1",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0",
     "zone.js": "~0.15.0"
@@ -53,6 +45,7 @@
     "karma-coverage": "~2.2.0",
     "karma-jasmine": "~5.1.0",
     "karma-jasmine-html-reporter": "~2.1.0",
+    "tsx": "^4.20.5",
     "typescript": "~5.8.2"
   }
 }
